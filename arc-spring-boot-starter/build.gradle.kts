@@ -14,7 +14,7 @@ dependencies {
     compileOnly(project(":arc-gen"))
 
     // Azure
-    compileOnly("com.azure:azure-identity:1.18.2")
+    compileOnly("com.azure:azure-identity:1.19.1")
 
     // MCP
     compileOnly(libs.spring.ai.starter.mcp.server.webflux)
