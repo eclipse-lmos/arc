@@ -61,7 +61,7 @@ jobs:
           echo "Product version is: $VERSION"
 
       - name: Upload sbom
-        uses: eclipse-csi/workflows/upload-sbom@0c1c6cf5cb4dc624a86410274c71b27d6273385a # main
+        uses: eclipse-csi/workflows/upload-sbom@137a724de5d67ff0213a735d49a45af3eaf22c29 # main
         with:
           sbom-file: ${{ env.PRODUCT_PATH }}build/reports/bom.json
           product-name: 'arc'
