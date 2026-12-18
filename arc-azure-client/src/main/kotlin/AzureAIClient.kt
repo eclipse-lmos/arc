@@ -18,7 +18,10 @@ import com.azure.ai.openai.models.ChatRequestSystemMessage
 import com.azure.ai.openai.models.ChatRequestUserMessage
 import com.azure.ai.openai.models.EmbeddingsOptions
 import com.azure.ai.openai.models.ReasoningEffortValue
+import com.azure.ai.openai.models.ServiceTierOptions
 import com.azure.core.exception.ClientAuthenticationException
+import com.azure.core.http.HttpHeaderName
+import com.azure.core.http.rest.RequestOptions
 import com.azure.core.util.BinaryData.fromObject
 import com.azure.core.util.BinaryData.fromString
 import kotlinx.coroutines.reactive.awaitFirst
@@ -42,13 +45,13 @@ import org.eclipse.lmos.arc.agents.llm.ChatCompletionSettings
 import org.eclipse.lmos.arc.agents.llm.LLMStartedEvent
 import org.eclipse.lmos.arc.agents.llm.OutputFormat.JSON
 import org.eclipse.lmos.arc.agents.llm.OutputSchema
-import org.eclipse.lmos.arc.agents.llm.ReasoningEffort
 import org.eclipse.lmos.arc.agents.llm.ReasoningEffort.HIGH
 import org.eclipse.lmos.arc.agents.llm.ReasoningEffort.LOW
 import org.eclipse.lmos.arc.agents.llm.ReasoningEffort.MEDIUM
 import org.eclipse.lmos.arc.agents.llm.TextEmbedder
 import org.eclipse.lmos.arc.agents.llm.TextEmbedding
 import org.eclipse.lmos.arc.agents.llm.TextEmbeddings
+import org.eclipse.lmos.arc.agents.schema.JsonSchemaConverter
 import org.eclipse.lmos.arc.agents.tracing.AgentTracer
 import org.eclipse.lmos.arc.agents.tracing.DefaultAgentTracer
 import org.eclipse.lmos.arc.agents.withLogContext
@@ -60,9 +63,7 @@ import org.eclipse.lmos.arc.core.map
 import org.eclipse.lmos.arc.core.mapFailure
 import org.eclipse.lmos.arc.core.result
 import org.slf4j.LoggerFactory
-import sh.ondr.koja.Schema
-import sh.ondr.koja.toJsonElement
-import sh.ondr.koja.toSchema
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind.EXACTLY_ONCE
 import kotlin.contracts.contract
@@ -213,7 +214,13 @@ class AzureAIClient(
         val result: Result<ChatCompletions, ArcException>
         val duration = measureTime {
             result = result<ChatCompletions, ArcException> {
-                client.getChatCompletions(deploymentOrModelName, chatCompletionsOptions).awaitFirst()
+                val requestOptions = getCustomRequestOptions(chatCompletionsOptions)
+                if (requestOptions != null) {
+                    client.getChatCompletionsWithResponse(deploymentOrModelName, chatCompletionsOptions, requestOptions)
+                        .awaitFirst().getValue()
+                } else {
+                    client.getChatCompletions(deploymentOrModelName, chatCompletionsOptions).awaitFirst()
+                }
             }.mapFailure {
                 log.error("Calling Azure OpenAI failed!", it)
                 mapOpenAIException(it)
@@ -222,11 +229,20 @@ class AzureAIClient(
         return result to duration
     }
 
+    private fun getCustomRequestOptions(chatCompletionsOptions: ChatCompletionsOptions): RequestOptions? {
+        val customHeaders =
+            AzureOpenAICustomHeaders.getCustomHeaders(chatCompletionsOptions).takeIf { it.isNotEmpty() } ?: return null
+        log.debug("Adding custom headers: $customHeaders")
+        val requestOptions = RequestOptions()
+        customHeaders.forEach { key, value ->
+            requestOptions.addHeader(HttpHeaderName.fromString(key), value)
+        }
+        return requestOptions
+    }
+
     @OptIn(InternalSerializationApi::class)
     private fun OutputSchema.toSchema(): String {
-        return (type.serializer().descriptor.toSchema() as Schema.ObjectSchema).copy(
-            additionalProperties = JsonPrimitive(false),
-        ).toJsonElement().toString()
+        return JsonSchemaConverter.generate(type)
     }
 
     private fun toCompletionsOptions(
@@ -250,6 +266,7 @@ class AzureAIClient(
             settings?.seed?.let { seed = it }
             settings?.n?.let { n = it }
             settings?.model?.let { model = it }
+            settings?.serviceTier?.let { serviceTierOptions = ServiceTierOptions.fromString(it) }
             settings?.reasoningEffort?.let {
                 reasoningEffort = when (it) {
                     LOW -> ReasoningEffortValue.LOW
@@ -257,8 +274,16 @@ class AzureAIClient(
                     HIGH -> ReasoningEffortValue.HIGH
                 }
             }
-            settings?.maxTokens?.let { maxTokens = it }
-            settings?.format?.takeIf { JSON == it }?.let { responseFormat = ChatCompletionsJsonResponseFormat() }
+            settings?.maxTokens?.let { maxOutputTokens ->
+                val modelName = settings.deploymentNameOrModel() ?: config.modelName
+                if (requiresMaxCompletionTokens(modelName)) {
+                    maxCompletionTokens = maxOutputTokens
+                } else {
+                    maxTokens = maxOutputTokens
+                }
+            }
+            settings?.format?.takeIf { JSON == it && responseFormat == null }
+                ?.let { responseFormat = ChatCompletionsJsonResponseFormat() }
             if (openAIFunctions != null) tools = openAIFunctions
         }
 
@@ -311,4 +336,19 @@ fun String.extractUseCaseId(): String? {
     } catch (ex: Exception) {
         null
     }
+}
+
+/**
+ * Provides a way to set custom headers for Azure OpenAI requests.
+ */
+object AzureOpenAICustomHeaders {
+
+    private val customHeaderProvider = AtomicReference<(ChatCompletionsOptions) -> Map<String, String>> { emptyMap() }
+
+    fun setCustomHeaderProvider(provider: (ChatCompletionsOptions) -> Map<String, String>) {
+        customHeaderProvider.set(provider)
+    }
+
+    fun getCustomHeaders(chatCompletionsOptions: ChatCompletionsOptions): Map<String, String> =
+        customHeaderProvider.get().invoke(chatCompletionsOptions)
 }

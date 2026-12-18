@@ -15,7 +15,11 @@ import io.opentelemetry.api.trace.Span
 import io.opentelemetry.context.Context
 import io.opentelemetry.context.propagation.TextMapSetter
 import io.opentelemetry.instrumentation.ktor.v3_0.KtorClientTelemetry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.eclipse.lmos.arc.agent.client.AgentClient
 import org.eclipse.lmos.arc.agent.client.AgentException
@@ -58,7 +62,7 @@ class GraphQlAgentClient(private val defaultUrl: String? = null) : AgentClient, 
         agentName: String?,
         url: String?,
         requestHeaders: Map<String, Any>,
-    ) = flow {
+    ) = channelFlow {
         if (url == null && defaultUrl == null) error("Agent Url not provided!")
         val opId = UUID.randomUUID().toString()
         client.webSocket(url ?: defaultUrl!!, {
@@ -87,7 +91,7 @@ class GraphQlAgentClient(private val defaultUrl: String? = null) : AgentClient, 
                             log.debug("Ignoring message with unexpected id: ${next.id}")
                             continue
                         }
-                        emit(next.payload.data.agent)
+                        send(next.payload.data.agent)
                     }
 
                     is CompleteMessage -> break

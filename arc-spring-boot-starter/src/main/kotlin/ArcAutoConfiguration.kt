@@ -8,6 +8,11 @@ import org.eclipse.lmos.arc.agents.Agent
 import org.eclipse.lmos.arc.agents.AgentLoader
 import org.eclipse.lmos.arc.agents.AgentProvider
 import org.eclipse.lmos.arc.agents.CompositeAgentProvider
+import org.eclipse.lmos.arc.agents.agent.CompositeSkillProvider
+import org.eclipse.lmos.arc.agents.agent.DuplicateSkillNameException
+import org.eclipse.lmos.arc.agents.agent.FileClasspathSkillProvider
+import org.eclipse.lmos.arc.agents.agent.SkillDocument
+import org.eclipse.lmos.arc.agents.agent.SkillProvider
 import org.eclipse.lmos.arc.agents.dsl.AgentFactory
 import org.eclipse.lmos.arc.agents.dsl.BeanProvider
 import org.eclipse.lmos.arc.agents.dsl.ChatAgentFactory
@@ -21,6 +26,7 @@ import org.eclipse.lmos.arc.agents.functions.LLMFunctionLoader
 import org.eclipse.lmos.arc.agents.functions.LLMFunctionProvider
 import org.eclipse.lmos.arc.agents.memory.InMemoryMemory
 import org.eclipse.lmos.arc.agents.memory.Memory
+import org.eclipse.lmos.arc.mcp.McpClientTransport
 import org.eclipse.lmos.arc.mcp.McpPromptRetriever
 import org.eclipse.lmos.arc.mcp.McpTools
 import org.eclipse.lmos.arc.spring.clients.ClientsConfiguration
@@ -59,7 +65,10 @@ open class ArcAutoConfiguration {
 
     @Bean
     @ConditionalOnProperty("arc.mcp.prompts.url")
-    open fun mcpPromptRetriever(@Value("\${arc.mcp.prompts.url}") url: String): PromptRetriever = McpPromptRetriever(url)
+    open fun mcpPromptRetriever(
+        @Value("\${arc.mcp.prompts.url}") url: String,
+        @Value("\${arc.mcp.tools.transport:sse}") transportRaw: String,
+    ): PromptRetriever = McpPromptRetriever(url, McpClientTransport.fromConfiguration(transportRaw))
 
     @Bean
     open fun eventPublisher(eventHandlers: List<EventHandler<*>>) = BasicEventPublisher().apply {
@@ -92,15 +101,32 @@ open class ArcAutoConfiguration {
         functions: List<LLMFunction>,
         @Value("\${arc.mcp.tools.urls:}") urls: List<String>? = null,
         @Value("\${arc.mcp.tools.cache.duration:}") cacheDuration: Duration? = null,
+        @Value("\${arc.mcp.tools.transport:sse}") transportRaw: String,
     ): LLMFunctionProvider =
         CompositeLLMFunctionProvider(
-            loaders + (urls?.map { url -> McpTools(url, cacheDuration) } ?: emptyList()),
+            loaders + (urls?.map { url ->
+                McpTools(url, cacheDuration, McpClientTransport.fromConfiguration(transportRaw))
+            } ?: emptyList()),
             functions,
         )
+
+    @Bean
+    @ConditionalOnMissingBean(SkillProvider::class)
+    open fun skillProvider(skills: List<SkillDocument>): SkillProvider {
+        val duplicates = skills.groupingBy { it.source }.eachCount().entries.firstOrNull { it.value > 1 }
+        if (duplicates != null) throw DuplicateSkillNameException(duplicates.key)
+        return CompositeSkillProvider(
+            skills = skills.associateBy { it.source },
+            fallback = FileClasspathSkillProvider(),
+        )
+    }
 
     @Bean
     open fun agentLoader(agentFactory: AgentFactory<*>) = Agents(agentFactory)
 
     @Bean
     open fun functionLoader(beanProvider: BeanProvider) = Functions(beanProvider)
+
+    @Bean
+    open fun skillLoader() = Skills()
 }

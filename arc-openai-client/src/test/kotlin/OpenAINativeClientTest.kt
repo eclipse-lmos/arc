@@ -7,23 +7,24 @@ package org.eclipse.lmos.arc.client.openai
 import com.openai.client.OpenAIClientAsync
 import com.openai.models.*
 import com.openai.models.chat.completions.ChatCompletion
+import com.openai.models.chat.completions.ChatCompletionCreateParams
 import com.openai.models.chat.completions.ChatCompletionMessage
 import com.openai.models.chat.completions.ChatCompletionMessageToolCall
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.eclipse.lmos.arc.agents.conversation.UserMessage
 import org.eclipse.lmos.arc.agents.functions.LLMFunction
 import org.eclipse.lmos.arc.agents.functions.ParametersSchema
+import org.eclipse.lmos.arc.agents.llm.ChatCompletionSettings
 import org.eclipse.lmos.arc.core.Success
 import org.eclipse.lmos.arc.core.getOrThrow
 import org.junit.jupiter.api.Test
-import reactor.core.publisher.Mono
-import reactor.core.publisher.Mono.just
 import java.util.*
 import java.util.concurrent.CompletableFuture
 
@@ -44,12 +45,26 @@ class OpenAINativeClientTest {
     }
 
     @Test
+    fun `maps service tier to OpenAI params`(): Unit = runBlocking {
+        val openAIClient = mockk<OpenAIClientAsync>()
+        val params = slot<ChatCompletionCreateParams>()
+        every { openAIClient.chat().completions().create(capture(params)) } returns finalChatCompletions()
+
+        OpenAINativeClient(testConfig, openAIClient).complete(
+            listOf(UserMessage("Hello")),
+            settings = ChatCompletionSettings(serviceTier = "flex"),
+        ).getOrThrow()
+
+        assertThat(params.captured.serviceTier().orElseThrow().asString()).isEqualTo("flex")
+    }
+
+    @Test
     fun `test multiple function calls in a single response`(): Unit = runBlocking {
         val testFunction = createTestFunctionMock()
 
         val openAIClient = mockk<OpenAIClientAsync>()
         every { openAIClient.chat().completions().create(any()) } returnsMany listOf(
-            toolsChatCompletions(listOf("testFunction", "testFunction")).toFuture(),
+            toolsChatCompletions(listOf("testFunction", "testFunction")),
             finalChatCompletions(),
         )
 
@@ -67,8 +82,8 @@ class OpenAINativeClientTest {
 
         val openAIClient = mockk<OpenAIClientAsync>()
         every { openAIClient.chat().completions().create(any()) } returnsMany listOf(
-            toolsChatCompletions(listOf("testFunction")).toFuture(),
-            toolsChatCompletions(listOf("testFunction")).toFuture(),
+            toolsChatCompletions(listOf("testFunction")),
+            toolsChatCompletions(listOf("testFunction")),
             finalChatCompletions(),
         )
 
@@ -100,10 +115,10 @@ class OpenAINativeClientTest {
 
         val chatCompletions = mockk<ChatCompletion>()
         every { chatCompletions.choices() } returns listOf(chatChoice)
-        return just(chatCompletions).toFuture()
+        return CompletableFuture.completedFuture(chatCompletions)
     }
 
-    private fun toolsChatCompletions(functions: List<String>): Mono<ChatCompletion> {
+    private fun toolsChatCompletions(functions: List<String>): CompletableFuture<ChatCompletion> {
         val toolCalls = Optional.of(
             functions.map {
                 ChatCompletionMessageToolCall
@@ -130,6 +145,6 @@ class OpenAINativeClientTest {
 
         val chatCompletions = mockk<ChatCompletion>()
         every { chatCompletions.choices() } returns listOf(chatChoice)
-        return just(chatCompletions)
+        return CompletableFuture.completedFuture(chatCompletions)
     }
 }

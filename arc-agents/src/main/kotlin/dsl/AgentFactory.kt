@@ -25,7 +25,7 @@ class ChatAgentFactory(private val beanProvider: BeanProvider) : AgentFactory<Ch
             description = agentDefinition.description,
             version = agentDefinition.version,
             activateOnFeatures = agentDefinition.activateOnFeatures,
-            skills = agentDefinition.skills,
+            skillsProvider = agentDefinition.skillsProvider,
             model = agentDefinition.model,
             agentDefinition.settings,
             beanProvider,
@@ -35,6 +35,8 @@ class ChatAgentFactory(private val beanProvider: BeanProvider) : AgentFactory<Ch
             agentDefinition.inputFilter,
             agentDefinition.onFail,
             agentDefinition.init,
+            inputType = agentDefinition.inputType,
+            outputType = agentDefinition.outputType,
         )
     }
 }
