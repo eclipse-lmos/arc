@@ -12,7 +12,7 @@ dependencies {
     // Azure
     api("com.azure:azure-ai-openai:1.0.0-beta.16")
     api("com.azure:azure-core-tracing-opentelemetry:1.0.0-beta.56")
-    implementation("com.azure:azure-identity:1.18.2")
+    implementation("com.azure:azure-identity:1.19.1")
 
     // Tests
     testImplementation(libs.slf4j.jdk14)
